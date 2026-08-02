@@ -222,7 +222,14 @@ int run_exploit(int argc, char **argv) {
   if (p > 0) {
     return 0;
   } else {
-    execl("/data/local/tmp/su", "su", NULL);
+    execl(
+      "/system/bin/linker64",
+      "linker64",
+      "/data/local/tmp/libksud.so",
+      "insmod",
+      "/data/local/tmp/kernelsu.ko",
+      NULL
+    );
   }
   return 0;
 }
