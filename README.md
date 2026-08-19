@@ -87,6 +87,10 @@ adb push ionstack.conf /data/local/tmp/
 adb shell chmod +x /data/local/tmp/preload
 adb shell /data/local/tmp/preload
 
+# Run a single command as root and print the result (same semantics as `su -c`):
+adb shell /data/local/tmp/preload -c "id"
+adb shell "/data/local/tmp/preload -c 'pm list packages -3'"
+
 # Optional. If you want to run commands like pm directly in root shell without root manager.
 runcon u:r:shell:s0 /system/bin/sh
 ```

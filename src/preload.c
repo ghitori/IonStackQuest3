@@ -427,7 +427,7 @@ int install_embedded_wallpaper(void) {
   return ok;
 }
 
-static void load(void) {
+static void load(int argc, char **argv) {
   static int started;
   if (started) {
     return;
@@ -436,17 +436,12 @@ static void load(void) {
 
   unsetenv("LD_PRELOAD");
 
-  char *argv[2] = {
-    "preload.so",
-    NULL,
-  };
-
   pr_success("preload starting pid=%d\n", getpid());
-  run_exploit(1, argv);
+  run_exploit(argc, argv);
 }
 int main(int argc, char const *argv[])
 {
-  load();
+  load(argc, (char **)argv);
   return 0;
 }
 
