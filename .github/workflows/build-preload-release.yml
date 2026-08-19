@@ -72,8 +72,13 @@ jobs:
       - name: Install dependencies
         run: |
           pip install vmlinux-to-elf pyelftools
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq p7zip-full xxd wget unzip make aria2 2>/dev/null || true
+          # apt is best-effort: runner package mirrors intermittently hang;
+          # never let it block the job (each apt call has a hard timeout).
+          timeout 180 sudo apt-get update -qq \
+            -o Acquire::Retries=3 -o Acquire::http::Timeout=30 || \
+            echo "[!] apt-get update failed/skipped (continuing)"
+          sudo apt-get install -y -qq --no-install-recommends \
+            p7zip-full xxd aria2 2>/dev/null || true
 
       # ============================================================
       # Get magiskboot (statically linked x86_64, runs natively)
@@ -144,7 +149,8 @@ jobs:
           if [ ! -f "$file" ]; then echo "File not found"; exit 1; fi
 
           # Detect zip/gzip by magic bytes (file misdetects OTA zips as JAR)
-          MAGIC=$(xxd -l 4 -p "$file")
+          # od is used instead of xxd so no extra package is required
+          MAGIC=$(od -An -tx1 -N4 "$file" | tr -d ' \n')
           case "$MAGIC" in
             504b0304)
               new_name="${file%.*}.zip"
@@ -169,7 +175,7 @@ jobs:
             echo "RENAMED_FILE=payload.bin" >> $GITHUB_ENV
           else
             # Check whether it is a directly downloaded boot.img
-            MAGIC=$(xxd -l 8 -p "$file")
+            MAGIC=$(od -An -tx1 -N8 "$file" | tr -d ' \n')
             if [ "$MAGIC" = "414e44524f494421" ]; then
               echo "Valid boot.img (ANDROID! magic)"
               mv "$file" boot.img
@@ -264,7 +270,7 @@ jobs:
 
           # --- Strategy 4: Downloaded file IS a boot image ---
           for f in $(find rom_out -type f 2>/dev/null); do
-            MAGIC=$(xxd -l 8 -p "$f")
+            MAGIC=$(od -An -tx1 -N8 "$f" | tr -d ' \n')
             if [ "$MAGIC" = "414e44524f494421" ]; then
               echo "[*] Downloaded file IS a boot image (ANDROID! magic)"
               cp "$f" boot.img
