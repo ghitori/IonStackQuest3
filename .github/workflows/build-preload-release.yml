@@ -377,8 +377,18 @@ jobs:
 
       # ============================================================
       # Android NDK (r29, recommended by README) → build preload
+      # Cached across runs: ~800MB download + ~5GB extraction skipped
+      # on cache hits.
       # ============================================================
+      - name: Restore Android NDK cache
+        id: ndk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/android-ndk-r29
+          key: android-ndk-r29-linux-x64
+
       - name: Install Android NDK (r29)
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
         env:
           ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
@@ -395,12 +405,23 @@ jobs:
           "$TOOLCHAIN/bin/aarch64-linux-android35-clang" --version | head -1
           "$TOOLCHAIN/bin/armv7a-linux-androideabi28-clang" --version | head -1
 
+      - name: Save Android NDK cache
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/android-ndk-r29
+          key: android-ndk-r29-linux-x64
+
       - name: Build preload
         env:
           ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
-          make PROJECT="$PROJECT" -j"$(nproc)"
+          # Force NDK_ROOT: GitHub runners pre-set ANDROID_NDK_HOME /
+          # ANDROID_NDK_ROOT to a *partial* preinstalled NDK (r27), which the
+          # Makefile would otherwise prefer (it checks ANDROID_NDK_HOME first)
+          # and which fails to build (missing bionic headers, e.g. errno.h).
+          make PROJECT="$PROJECT" NDK_ROOT="$ANDROID_NDK_ROOT" -j"$(nproc)"
           ls -lh "build/$PROJECT/bin/preload"
           sha256sum "build/$PROJECT/bin/preload"
 
