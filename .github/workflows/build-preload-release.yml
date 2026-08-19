@@ -1,35 +1,82 @@
-name: Generate IonStack Config
+name: Build IonStack Preload & Release
 
 on:
   workflow_dispatch:
     inputs:
-      rom_url:
-        description: 'Firmware/ROM download URL (.zip / .tar.gz / payload.bin / boot.img)'
+      device:
+        description: 'Device codename: eureka (Quest 3) or panther (Quest 3S)'
         required: true
+        type: choice
+        options:
+          - eureka
+          - panther
+      incremental:
+        description: 'Build incremental number (adb shell getprop ro.build.version.incremental), e.g. 52168470043600520'
+        required: true
+        type: string
       base_address:
-        description: 'kimage_text_base (ARM64 kernel base address)'
+        description: 'kimage_text_base (ARM64 kernel base address) - advanced, usually leave default'
         required: false
         default: '0xFFFFFFC008000000'
-      boot_partition:
-        description: 'Partition name in payload.bin (boot / init_boot)'
+      rom_url:
+        description: 'Optional firmware URL override (leave empty to auto-build from device + incremental)'
         required: false
-        default: 'boot'
-      magisk_url:
-        description: 'Magisk APK URL (empty = latest debug)'
-        required: false
-        default: 'https://github.com/topjohnwu/Magisk/releases/latest/download/app-debug.apk'
+        default: ''
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ionstack-${{ inputs.device }}-${{ inputs.incremental }}
+  cancel-in-progress: false
 
 jobs:
-  generate-config:
+  build-preload:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
+    env:
+      DEVICE: ${{ inputs.device }}
+      INCREMENTAL: ${{ inputs.incremental }}
+      # Release / project naming rule: Incremental-设备代号, e.g. 52168470043600520-eureka
+      PROJECT: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
+      RELEASE_NAME: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
+      ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
 
     steps:
       # ============================================================
-      # Checkout the repo (for gen_ionstack_config.py)
+      # Checkout (for gen_ionstack_config.py / gen_target_header.py / src)
       # ============================================================
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # ============================================================
+      # Free disk space (NDK + OTA firmware are large)
+      # ============================================================
+      - name: Free disk space
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/pipx/venvs \
+            /usr/local/lib/node_modules 2>/dev/null || true
+          df -h /
+
+      - name: Validate inputs
+        run: |
+          case "$DEVICE" in
+            eureka|panther) ;;
+            *) echo "device must be 'eureka' or 'panther', got: $DEVICE"; exit 1 ;;
+          esac
+          if ! echo "$INCREMENTAL" | grep -qE '^[0-9]+$'; then
+            echo "incremental must be a numeric build number, got: $INCREMENTAL"
+            exit 1
+          fi
+          echo "[*] device=$DEVICE incremental=$INCREMENTAL project=$PROJECT release=$RELEASE_NAME"
 
       # ============================================================
       # Setup Python
@@ -39,23 +86,18 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Python dependencies
-        run: pip install vmlinux-to-elf pyelftools
-
-      - name: Install system tools
+      - name: Install dependencies
         run: |
+          pip install vmlinux-to-elf pyelftools
           sudo apt-get update -qq
-          sudo apt-get install -y -qq p7zip-full xxd 2>/dev/null || true
+          sudo apt-get install -y -qq p7zip-full xxd wget unzip make 2>/dev/null || true
 
       # ============================================================
       # Get magiskboot (statically linked x86_64, runs natively)
       # ============================================================
       - name: Download Magisk and extract magiskboot
         run: |
-          MAGISK_URL="${{ inputs.magisk_url }}"
-          if [ -z "$MAGISK_URL" ]; then
-            MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/latest/download/app-debug.apk"
-          fi
+          MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/latest/download/app-debug.apk"
           echo "[*] Downloading Magisk from: $MAGISK_URL"
           wget -nv -O magisk.apk "$MAGISK_URL"
 
@@ -63,7 +105,6 @@ jobs:
           unzip -o -j magisk.apk 'lib/x86_64/libmagiskboot.so' -d .
           chmod +x libmagiskboot.so
 
-          # Verify it runs
           echo "[*] magiskboot version:"
           ./libmagiskboot.so 2>&1 | head -3
 
@@ -71,11 +112,31 @@ jobs:
           rm -f magisk.apk
 
       # ============================================================
+      # Resolve firmware URL from device codename + incremental
+      # ============================================================
+      - name: Resolve firmware URL
+        id: fw
+        run: |
+          if [ -n "${{ inputs.rom_url }}" ]; then
+            echo "[*] Using user-provided ROM URL"
+            echo "url=${{ inputs.rom_url }}" >> "$GITHUB_OUTPUT"
+          else
+            case "$DEVICE" in
+              eureka)
+                URL="https://files.cocaine.trade/firmware/meta/Quest%203/q3_${INCREMENTAL}.zip" ;;
+              panther)
+                URL="https://files.cocaine.trade/firmware/meta/Quest%203S/q3s_${INCREMENTAL}.zip" ;;
+            esac
+            echo "[*] Auto-resolved ROM URL: $URL"
+            echo "url=$URL" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ============================================================
       # Download the ROM / firmware
       # ============================================================
       - name: Download ROM
         run: |
-          ROM_URL="${{ inputs.rom_url }}"
+          ROM_URL="${{ steps.fw.outputs.url }}"
           echo "[*] Downloading: $ROM_URL"
 
           wget -nv -O "rom.ext" "$ROM_URL"
@@ -83,7 +144,7 @@ jobs:
           file="./rom.ext"
           if [ ! -f "$file" ]; then echo "File not found"; exit 1; fi
 
-          # 2a. 用魔数判断 zip/gzip（file 会把带 META-INF/ 的 OTA zip 误判成 JAR）
+          # Detect zip/gzip by magic bytes (file misdetects OTA zips as JAR)
           MAGIC=$(xxd -l 4 -p "$file")
           case "$MAGIC" in
             504b0304)
@@ -102,13 +163,13 @@ jobs:
               ;;
           esac
 
-          # 2b. 不是压缩包，尝试用 magiskboot 检测 payload
+          # Not an archive: try to detect payload.bin with magiskboot
           if ./libmagiskboot.so extract "$file" >/dev/null 2>&1; then
             echo "Valid payload.bin"
             mv "$file" payload.bin
             echo "RENAMED_FILE=payload.bin" >> $GITHUB_ENV
           else
-            # 用魔数判断是否为直接下载的 boot.img
+            # Check whether it is a directly downloaded boot.img
             MAGIC=$(xxd -l 8 -p "$file")
             if [ "$MAGIC" = "414e44524f494421" ]; then
               echo "Valid boot.img (ANDROID! magic)"
@@ -119,7 +180,6 @@ jobs:
               exit 1
             fi
           fi
-
 
       # ============================================================
       # Extract ROM
@@ -166,7 +226,7 @@ jobs:
       - name: Extract boot.img
         id: bootimg
         run: |
-          BOOT_PART="${{ inputs.boot_partition }}"
+          BOOT_PART="boot"
 
           # --- Strategy 1: payload.bin (OTA package) ---
           PAYLOAD=$(find rom_out -name 'payload.bin' -type f 2>/dev/null | head -1)
@@ -285,13 +345,13 @@ jobs:
                   n = symtab.num_symbols()
                   print(f'[+] ELF OK: {n} symbols')
                   if n < 1000:
-                      print('[!] WARNING: very few symbols — kernel may be stripped')
+                      print('[!] WARNING: very few symbols - kernel may be stripped')
               else:
                   print('[!] WARNING: No .symtab in output ELF')
           "
 
       # ============================================================
-      # Generate ionstack.conf
+      # Generate ionstack.conf (symbol offsets)
       # ============================================================
       - name: Generate IonStack config
         id: generate
@@ -302,13 +362,56 @@ jobs:
           echo '=========================================================='
 
       # ============================================================
-      # Upload artifacts
+      # Generate target.h for this device + incremental
       # ============================================================
-      - name: Upload ionstack.conf
+      - name: Generate target header
+        run: |
+          python3 gen_target_header.py \
+            --conf ionstack.conf \
+            --template src/targets/eureka-52168470043600520/target.h \
+            --device "$DEVICE" \
+            --incremental "$INCREMENTAL" \
+            --output "src/targets/$PROJECT/target.h"
+          echo '==================== Generated target.h ===================='
+          sed -n '1,20p' "src/targets/$PROJECT/target.h"
+          echo '============================================================'
+
+      # ============================================================
+      # Android NDK (r29, recommended by README) → build preload
+      # ============================================================
+      - name: Install Android NDK (r29)
+        run: |
+          set -euo pipefail
+          NDK_ZIP="$RUNNER_TEMP/android-ndk-r29-linux.zip"
+          echo "[*] Downloading NDK r29..."
+          wget -q https://dl.google.com/android/repository/android-ndk-r29-linux.zip -O "$NDK_ZIP"
+          ls -lh "$NDK_ZIP"
+          echo "[*] Extracting NDK (takes a few minutes)..."
+          unzip -q "$NDK_ZIP" -d "$RUNNER_TEMP"
+          rm -f "$NDK_ZIP"
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          echo "[*] Verifying toolchain..."
+          "$TOOLCHAIN/bin/aarch64-linux-android35-clang" --version | head -1
+          "$TOOLCHAIN/bin/armv7a-linux-androideabi28-clang" --version | head -1
+
+      - name: Build preload
+        run: |
+          set -euo pipefail
+          make PROJECT="$PROJECT" -j"$(nproc)"
+          ls -lh "build/$PROJECT/bin/preload"
+          sha256sum "build/$PROJECT/bin/preload"
+
+      # ============================================================
+      # Upload artifacts (debug convenience)
+      # ============================================================
+      - name: Upload preload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ionstack-config
-          path: ionstack.conf
+          name: preload-${{ env.PROJECT }}
+          path: |
+            build/${{ env.PROJECT }}/bin/preload
+            ionstack.conf
+            src/targets/${{ env.PROJECT }}/target.h
 
       - name: Upload kernel ELF (debug, 3-day retention)
         uses: actions/upload-artifact@v4
@@ -316,3 +419,45 @@ jobs:
           name: kernel-elf-debug
           path: kernel.elf
           retention-days: 3
+
+      # ============================================================
+      # Publish GitHub Release: {incremental}-{device}
+      # ============================================================
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PRELOAD="build/$PROJECT/bin/preload"
+          SHA256=$(sha256sum "$PRELOAD" | cut -d' ' -f1)
+
+          if gh release view "$RELEASE_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "[*] Release '$RELEASE_NAME' already exists - deleting and recreating"
+            gh release delete "$RELEASE_NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+
+          {
+            echo "## IonStack preload - \`$DEVICE\` (incremental \`$INCREMENTAL\`)"
+            echo ""
+            echo "Automatically generated by GitHub Actions from the official OTA firmware."
+            echo ""
+            echo "### Files"
+            echo "- \`preload-$RELEASE_NAME\` - statically linked exploit binary (push to \`/data/local/tmp/preload\`)"
+            echo "- \`ionstack.conf\` - kernel symbol overrides (optional; push to \`/data/local/tmp/ionstack.conf\` only if the preload fails)"
+            echo "- \`target.h\` - generated target header for this build"
+            echo ""
+            echo "### SHA256 (preload)"
+            echo "\`\`\`"
+            echo "$SHA256"
+            echo "\`\`\`"
+          } > release_notes.md
+
+          gh release create "$RELEASE_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$RELEASE_NAME" \
+            --notes-file release_notes.md \
+            "$PRELOAD#preload-$RELEASE_NAME" \
+            "ionstack.conf#ionstack.conf" \
+            "src/targets/$PROJECT/target.h#target.h"
+
+          echo "[+] Release published: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_NAME"

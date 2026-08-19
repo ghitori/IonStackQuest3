@@ -28,33 +28,35 @@ Meta has fixed CVE-2026-43499 in Quest 3 incremental build [`52345320040100520`]
 
 If your kernel version matches the device info above, skip ionstack.conf.
 
-#### Unadapted version (generate via GitHub Actions)
+#### Unadapted version (auto build via GitHub Actions)
 
-If your firmware version differs, you can auto-generate the config via GitHub Actions:
+If your firmware version differs, run the `Build IonStack Preload & Release` workflow — it downloads the matching firmware, auto-generates the kernel symbol offsets, builds the `preload` binary, and publishes it as a GitHub Release.
 
 1. **Fork this repository.**
 2. **Get your device's incremental number** via adb:
    ```sh
    adb shell getprop ro.build.version.incremental
    ```
-3. **Download the matching firmware.** If you don't know the download URL, use the following (replace `{incremental}` with the value from the previous step):
+3. **Run the Action** in your fork with:
+   - `device`: `eureka` (Quest 3) or `panther` (Quest 3S)
+   - `incremental`: the number from step 2
 
-   Quest3
-   ```
-   https://files.cocaine.trade/firmware/meta/Quest%203/q3_{incremental}.zip
-   ```
-   Quest3s
-   ```
-   https://files.cocaine.trade/firmware/meta/Quest%203S/q3s_{incremental}.zip
-   ```
+   The Action resolves the firmware URL automatically (no manual download needed):
 
-4. **Run the Action:** In your forked repo, run the `generate-ionstack-config` workflow, fill in the firmware download URL, wait for completion, and download the generated `ionstack.conf`.
+   | Device | Codename | Firmware URL |
+   |--------|----------|--------------|
+   | Quest 3 | `eureka` | `https://files.cocaine.trade/firmware/meta/Quest%203/q3_{incremental}.zip` |
+   | Quest 3S | `panther` | `https://files.cocaine.trade/firmware/meta/Quest%203S/q3s_{incremental}.zip` |
+
+   (Advanced: `rom_url` can override the firmware URL, `base_address` overrides the kernel base.)
+
+4. **Download the Release:** when the run finishes, a GitHub Release named `{incremental}-{device}` (e.g. `52168470043600520-eureka`) is created automatically, containing the `preload` binary, `ionstack.conf`, and the generated `target.h`.
 
 ### 2. Obtain preload
 
 #### Option A: Download from Releases
 
-Download the precompiled `preload` binary from the [Releases](../../releases) page.
+Download the precompiled `preload` binary from the [Releases](../../releases) page — look for the release named `{incremental}-{device}` (e.g. `52168470043600520-eureka`) and download the `preload-{incremental}-{device}` asset.
 
 #### Option B: Build from source
 
@@ -76,8 +78,9 @@ Push files to the device and execute:
 # Push preload
 adb push preload /data/local/tmp/
 
-# Push ionstack.conf if your incremental differs from 52168470043600520
-# (skip this step if your device matches the default incremental above)
+# Push ionstack.conf only if the preload was built for a different build
+# (a release from the Action is self-contained for its {incremental}-{device};
+# skip this step otherwise)
 adb push ionstack.conf /data/local/tmp/
 
 # Make executable and run
