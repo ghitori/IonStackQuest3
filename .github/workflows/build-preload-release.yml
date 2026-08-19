@@ -34,7 +34,7 @@ concurrency:
 jobs:
   build-preload:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       DEVICE: ${{ inputs.device }}
       INCREMENTAL: ${{ inputs.incremental }}
@@ -44,10 +44,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -57,8 +57,8 @@ jobs:
       - name: Install dependencies
         run: |
           pip install vmlinux-to-elf pyelftools
-          timeout 120 sudo apt-get update -qq -o Acquire::Retries=3 || true
-          timeout 120 sudo apt-get install -y -qq aria2 2>/dev/null || true
+          timeout 60 sudo apt-get update -qq -o Acquire::Retries=3 || true
+          timeout 60 sudo apt-get install -y -qq aria2 2>/dev/null || true
 
       - name: Validate inputs and resolve firmware URL
         id: fw
@@ -203,7 +203,7 @@ jobs:
       # sysroot is bundled inside). Cached across runs.
       - name: Restore NDK toolchain cache
         id: ndk
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
           key: android-ndk-r29-toolchain-linux-x64
@@ -231,7 +231,7 @@ jobs:
 
       - name: Save NDK toolchain cache
         if: steps.ndk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
           key: android-ndk-r29-toolchain-linux-x64
@@ -248,7 +248,7 @@ jobs:
           sha256sum "build/$PROJECT/bin/preload"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: preload-${{ env.PROJECT }}
           path: |
