@@ -73,7 +73,7 @@ jobs:
         run: |
           pip install vmlinux-to-elf pyelftools
           sudo apt-get update -qq
-          sudo apt-get install -y -qq p7zip-full xxd wget unzip make 2>/dev/null || true
+          sudo apt-get install -y -qq p7zip-full xxd wget unzip make aria2 2>/dev/null || true
 
       # ============================================================
       # Get magiskboot (statically linked x86_64, runs natively)
@@ -120,9 +120,25 @@ jobs:
       - name: Download ROM
         run: |
           ROM_URL="${{ steps.fw.outputs.url }}"
-          echo "[*] Downloading: $ROM_URL"
+          echo "[*] Downloading (multi-threaded): $ROM_URL"
 
-          wget -nv -O "rom.ext" "$ROM_URL"
+          # Multi-threaded download: the firmware host rate-limits per
+          # connection (~1.5MB/s); 16 parallel range requests reach
+          # ~100MB/s+. Falls back gracefully if aria2c is unavailable.
+          if command -v aria2c >/dev/null 2>&1; then
+            aria2c -x 16 -s 16 -k 1M \
+              --file-allocation=none \
+              --console-log-level=warn \
+              --summary-interval=0 \
+              --dir=. --out=rom.ext \
+              "$ROM_URL"
+          else
+            wget -nv -O "rom.ext" "$ROM_URL"
+          fi
+          if [ ! -s "rom.ext" ]; then
+            echo "[!] ROM download failed (empty file)"
+            exit 1
+          fi
           ls -lh "rom.ext"
           file="./rom.ext"
           if [ ! -f "$file" ]; then echo "File not found"; exit 1; fi
@@ -377,8 +393,13 @@ jobs:
         run: |
           set -euo pipefail
           NDK_ZIP="$RUNNER_TEMP/android-ndk-r29-linux.zip"
-          echo "[*] Downloading NDK r29 (~800MB)..."
-          wget -q https://dl.google.com/android/repository/android-ndk-r29-linux.zip -O "$NDK_ZIP"
+          echo "[*] Downloading NDK r29 (~800MB, multi-threaded)..."
+          aria2c -x 16 -s 16 -k 1M \
+            --file-allocation=none \
+            --console-log-level=warn \
+            --summary-interval=0 \
+            --dir="$RUNNER_TEMP" --out=android-ndk-r29-linux.zip \
+            "https://dl.google.com/android/repository/android-ndk-r29-linux.zip"
           ls -lh "$NDK_ZIP"
           # Extract only the toolchain (its sysroot is bundled inside), not
           # the full ~5GB NDK package.
