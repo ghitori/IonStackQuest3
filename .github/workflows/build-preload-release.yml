@@ -11,15 +11,15 @@ on:
           - eureka
           - panther
       incremental:
-        description: 'Build incremental number (adb shell getprop ro.build.version.incremental), e.g. 52168470043600520'
+        description: 'Build incremental (adb shell getprop ro.build.version.incremental), e.g. 52168470043600520'
         required: true
         type: string
       base_address:
-        description: 'kimage_text_base (ARM64 kernel base address) - advanced, usually leave default'
+        description: 'kimage_text_base (ARM64 kernel base address) - advanced'
         required: false
         default: '0xFFFFFFC008000000'
       rom_url:
-        description: 'Optional firmware URL override (leave empty to auto-build from device + incremental)'
+        description: 'Optional firmware URL override (auto-built from device + incremental if empty)'
         required: false
         default: ''
 
@@ -38,336 +38,159 @@ jobs:
     env:
       DEVICE: ${{ inputs.device }}
       INCREMENTAL: ${{ inputs.incremental }}
-      # Release / project naming rule: Incremental-设备代号, e.g. 52168470043600520-eureka
+      # Release/project naming: Incremental-设备代号, e.g. 52168470043600520-eureka
       PROJECT: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
       RELEASE_NAME: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
 
     steps:
-      # ============================================================
-      # Checkout (for gen_ionstack_config.py / gen_target_header.py / src)
-      # ============================================================
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate inputs
-        run: |
-          case "$DEVICE" in
-            eureka|panther) ;;
-            *) echo "device must be 'eureka' or 'panther', got: $DEVICE"; exit 1 ;;
-          esac
-          if ! echo "$INCREMENTAL" | grep -qE '^[0-9]+$'; then
-            echo "incremental must be a numeric build number, got: $INCREMENTAL"
-            exit 1
-          fi
-          echo "[*] device=$DEVICE incremental=$INCREMENTAL project=$PROJECT release=$RELEASE_NAME"
-
-      # ============================================================
-      # Setup Python
-      # ============================================================
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
+      # aria2 = existing multi-connection downloader; firmware host
+      # rate-limits per connection (~1.5MB/s), -x16 reaches ~15MB/s.
+      # apt is wrapped in timeouts: runner mirrors intermittently hang.
       - name: Install dependencies
         run: |
           pip install vmlinux-to-elf pyelftools
-          # apt is best-effort: runner package mirrors intermittently hang;
-          # never let it block the job (each apt call has a hard timeout).
-          timeout 180 sudo apt-get update -qq \
-            -o Acquire::Retries=3 -o Acquire::http::Timeout=30 || \
-            echo "[!] apt-get update failed/skipped (continuing)"
-          sudo apt-get install -y -qq --no-install-recommends \
-            p7zip-full xxd aria2 2>/dev/null || true
+          timeout 120 sudo apt-get update -qq -o Acquire::Retries=3 || true
+          timeout 120 sudo apt-get install -y -qq aria2 2>/dev/null || true
 
-      # ============================================================
-      # Get magiskboot (statically linked x86_64, runs natively)
-      # ============================================================
-      - name: Download Magisk and extract magiskboot
-        run: |
-          MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/latest/download/app-debug.apk"
-          echo "[*] Downloading Magisk from: $MAGISK_URL"
-          wget -nv -O magisk.apk "$MAGISK_URL"
-
-          echo "[*] Extracting libmagiskboot.so (x86_64)..."
-          unzip -o -j magisk.apk 'lib/x86_64/libmagiskboot.so' -d .
-          chmod +x libmagiskboot.so
-
-          echo "[*] magiskboot version:"
-          ./libmagiskboot.so 2>&1 | head -3
-
-          # Free disk space
-          rm -f magisk.apk
-
-      # ============================================================
-      # Resolve firmware URL from device codename + incremental
-      # ============================================================
-      - name: Resolve firmware URL
+      - name: Validate inputs and resolve firmware URL
         id: fw
         run: |
+          case "$DEVICE" in
+            eureka|panther) ;;
+            *) echo "[!] device must be 'eureka' or 'panther'"; exit 1 ;;
+          esac
+          case "$INCREMENTAL" in
+            ''|*[!0-9]*) echo "[!] incremental must be numeric"; exit 1 ;;
+          esac
           if [ -n "${{ inputs.rom_url }}" ]; then
-            echo "[*] Using user-provided ROM URL"
-            echo "url=${{ inputs.rom_url }}" >> "$GITHUB_OUTPUT"
+            URL="${{ inputs.rom_url }}"
           else
             case "$DEVICE" in
-              eureka)
-                URL="https://files.cocaine.trade/firmware/meta/Quest%203/q3_${INCREMENTAL}.zip" ;;
-              panther)
-                URL="https://files.cocaine.trade/firmware/meta/Quest%203S/q3s_${INCREMENTAL}.zip" ;;
+              eureka)  URL="https://files.cocaine.trade/firmware/meta/Quest%203/q3_${INCREMENTAL}.zip" ;;
+              panther) URL="https://files.cocaine.trade/firmware/meta/Quest%203S/q3s_${INCREMENTAL}.zip" ;;
             esac
-            echo "[*] Auto-resolved ROM URL: $URL"
-            echo "url=$URL" >> "$GITHUB_OUTPUT"
           fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "[*] device=$DEVICE incremental=$INCREMENTAL project=$PROJECT"
+          echo "[*] firmware: $URL"
 
-      # ============================================================
-      # Download the ROM / firmware
-      # ============================================================
+      - name: Download Magisk (magiskboot)
+        run: |
+          wget -q -O magisk.apk "https://github.com/topjohnwu/Magisk/releases/latest/download/app-debug.apk"
+          unzip -o -j magisk.apk 'lib/x86_64/libmagiskboot.so' -d .
+          chmod +x libmagiskboot.so
+          rm -f magisk.apk
+          ./libmagiskboot.so 2>&1 | head -2
+
       - name: Download ROM
         run: |
-          ROM_URL="${{ steps.fw.outputs.url }}"
-          echo "[*] Downloading (multi-threaded): $ROM_URL"
-
-          # Multi-threaded download: the firmware host rate-limits per
-          # connection (~1.5MB/s); 16 parallel range requests reach
-          # ~100MB/s+. Falls back gracefully if aria2c is unavailable.
+          URL="${{ steps.fw.outputs.url }}"
+          echo "[*] Downloading: $URL"
           if command -v aria2c >/dev/null 2>&1; then
-            aria2c -x 16 -s 16 -k 1M \
-              --file-allocation=none \
-              --console-log-level=warn \
-              --summary-interval=0 \
-              --dir=. --out=rom.ext \
-              "$ROM_URL"
+            aria2c -x 16 -s 16 -k 1M --file-allocation=none \
+              --console-log-level=warn --summary-interval=0 \
+              --dir=. --out=rom.ext "$URL"
           else
-            wget -nv -O "rom.ext" "$ROM_URL"
+            wget -nv -O rom.ext "$URL"
           fi
-          if [ ! -s "rom.ext" ]; then
-            echo "[!] ROM download failed (empty file)"
-            exit 1
-          fi
-          ls -lh "rom.ext"
-          file="./rom.ext"
-          if [ ! -f "$file" ]; then echo "File not found"; exit 1; fi
+          test -s rom.ext || { echo "[!] ROM download failed"; exit 1; }
+          ls -lh rom.ext
 
-          # Detect zip/gzip by magic bytes (file misdetects OTA zips as JAR)
-          # od is used instead of xxd so no extra package is required
-          MAGIC=$(od -An -tx1 -N4 "$file" | tr -d ' \n')
+          # Detect format by magic bytes and normalize the filename
+          MAGIC=$(od -An -tx1 -N4 rom.ext | tr -d ' \n')
           case "$MAGIC" in
             504b0304)
-              new_name="${file%.*}.zip"
-              echo "Detected ZIP, renaming to $new_name"
-              mv -n "$file" "$new_name"
-              echo "RENAMED_FILE=$new_name" >> $GITHUB_ENV
-              exit 0
-              ;;
+              mv rom.ext rom.zip
+              echo "RENAMED_FILE=rom.zip" >> "$GITHUB_ENV" ;;
             1f8b*)
-              new_name="${file%.*}.tar.gz"
-              echo "Detected GZIP, renaming to $new_name"
-              mv -n "$file" "$new_name"
-              echo "RENAMED_FILE=$new_name" >> $GITHUB_ENV
-              exit 0
+              mv rom.ext rom.tar.gz
+              echo "RENAMED_FILE=rom.tar.gz" >> "$GITHUB_ENV" ;;
+            *)
+              if ./libmagiskboot.so extract rom.ext >/dev/null 2>&1; then
+                mv rom.ext payload.bin
+                echo "RENAMED_FILE=payload.bin" >> "$GITHUB_ENV"
+              elif [ "$(od -An -tx1 -N8 rom.ext | tr -d ' \n')" = "414e44524f494421" ]; then
+                mv rom.ext boot.img
+                echo "RENAMED_FILE=boot.img" >> "$GITHUB_ENV"
+              else
+                echo "[!] unrecognized ROM format (not zip/gzip/payload/boot.img)"
+                exit 1
+              fi
               ;;
           esac
 
-          # Not an archive: try to detect payload.bin with magiskboot
-          if ./libmagiskboot.so extract "$file" >/dev/null 2>&1; then
-            echo "Valid payload.bin"
-            mv "$file" payload.bin
-            echo "RENAMED_FILE=payload.bin" >> $GITHUB_ENV
-          else
-            # Check whether it is a directly downloaded boot.img
-            MAGIC=$(od -An -tx1 -N8 "$file" | tr -d ' \n')
-            if [ "$MAGIC" = "414e44524f494421" ]; then
-              echo "Valid boot.img (ANDROID! magic)"
-              mv "$file" boot.img
-              echo "RENAMED_FILE=boot.img" >> $GITHUB_ENV
-            else
-              echo "[!] Invalid file: not zip/gzip, payload.bin, or boot.img"
-              exit 1
-            fi
-          fi
-
-      # ============================================================
-      # Extract ROM
-      # ============================================================
       - name: Extract ROM
         run: |
           mkdir -p rom_out
-
-          ROM_FILE="${RENAMED_FILE:-$(ls rom.* 2>/dev/null | head -1)}"
-          if [ -z "$ROM_FILE" ]; then
-            echo "[!] No ROM file found"
-            exit 1
-          fi
-
-          echo "[*] Extracting: $ROM_FILE ($(du -h "$ROM_FILE" | cut -f1))"
-
-          case "$ROM_FILE" in
-            *.zip)
-              echo "[*] Using unzip..."
-              unzip -o -q "$ROM_FILE" -d rom_out || {
-                echo "[*] unzip failed, trying 7z..."
-                7z x "$ROM_FILE" -orom_out -y || 7zz x "$ROM_FILE" -orom_out -y
-              }
-              ;;
-            *.tar.gz|*.tgz)
-              tar xzf "$ROM_FILE" -C rom_out
-              ;;
-            *)
-              echo "[*] Not an archive, copying directly..."
-              cp "$ROM_FILE" rom_out/
-              ;;
+          case "${RENAMED_FILE}" in
+            *.zip)         unzip -o -q "${RENAMED_FILE}" -d rom_out ;;
+            *.tar.gz|*.tgz) tar xzf "${RENAMED_FILE}" -C rom_out ;;
+            *)             cp "${RENAMED_FILE}" rom_out/ ;;
           esac
+          rm -f "${RENAMED_FILE}"
 
-          echo "[*] ROM contents (first 40 files):"
-          find rom_out -type f | head -40
-
-          # Free disk space: delete the original archive
-          rm -f "$ROM_FILE"
-          echo "[*] Removed original archive to free space"
-
-      # ============================================================
-      # Locate and extract boot.img
-      # ============================================================
       - name: Extract boot.img
         run: |
           BOOT_PART="boot"
-
-          # --- Strategy 1: payload.bin (OTA package) ---
-          PAYLOAD=$(find rom_out -name 'payload.bin' -type f 2>/dev/null | head -1)
-          if [ -n "$PAYLOAD" ]; then
-            echo "[*] Found payload.bin: $PAYLOAD ($(du -h "$PAYLOAD" | cut -f1))"
-            echo "[*] Extracting '$BOOT_PART' partition with magiskboot..."
-            ./libmagiskboot.so extract "$PAYLOAD" "$BOOT_PART" boot.img
-            if [ -f boot.img ] && [ -s boot.img ]; then
-              echo "[+] boot.img extracted ($(du -h boot.img | cut -f1))"
-              echo "source=payload.bin" >> "$GITHUB_OUTPUT"
-              # Free disk: remove payload + rom dir
+          PAYLOAD=$(find rom_out -name payload.bin -type f 2>/dev/null | head -1)
+          if [ -n "$PAYLOAD" ] && ./libmagiskboot.so extract "$PAYLOAD" "$BOOT_PART" boot.img && [ -s boot.img ]; then
+            echo "[+] boot.img from payload.bin"
+            rm -rf rom_out
+            exit 0
+          fi
+          for name in boot.img init_boot.img; do
+            IMG=$(find rom_out -name "$name" -type f 2>/dev/null | head -1)
+            if [ -n "$IMG" ]; then
+              echo "[+] boot.img from $IMG"
+              cp "$IMG" boot.img
               rm -rf rom_out
               exit 0
             fi
-            echo "[!] magiskboot extract failed for '$BOOT_PART', trying other partitions..."
-          fi
-
-          # --- Strategy 2: boot.img directly in ROM ---
-          BOOT_IMG=$(find rom_out -name 'boot.img' -type f 2>/dev/null | head -1)
-          if [ -n "$BOOT_IMG" ]; then
-            echo "[*] Found boot.img: $BOOT_IMG ($(du -h "$BOOT_IMG" | cut -f1))"
-            cp "$BOOT_IMG" boot.img
-            echo "source=direct" >> "$GITHUB_OUTPUT"
-            rm -rf rom_out
-            exit 0
-          fi
-
-          # --- Strategy 3: init_boot.img (Android 13+ GKI) ---
-          BOOT_IMG=$(find rom_out -name 'init_boot.img' -type f 2>/dev/null | head -1)
-          if [ -n "$BOOT_IMG" ]; then
-            echo "[*] Found init_boot.img: $BOOT_IMG"
-            cp "$BOOT_IMG" boot.img
-            echo "source=init_boot" >> "$GITHUB_OUTPUT"
-            rm -rf rom_out
-            exit 0
-          fi
-
-          # --- Strategy 4: Downloaded file IS a boot image ---
+          done
           for f in $(find rom_out -type f 2>/dev/null); do
-            MAGIC=$(od -An -tx1 -N8 "$f" | tr -d ' \n')
-            if [ "$MAGIC" = "414e44524f494421" ]; then
-              echo "[*] Downloaded file IS a boot image (ANDROID! magic)"
+            if [ "$(od -An -tx1 -N8 "$f" | tr -d ' \n')" = "414e44524f494421" ]; then
+              echo "[+] boot.img (ANDROID! magic): $f"
               cp "$f" boot.img
-              echo "source=standalone" >> "$GITHUB_OUTPUT"
+              rm -rf rom_out
               exit 0
             fi
           done
-
-          echo "[!] ERROR: Cannot find payload.bin, boot.img, or init_boot.img"
-          echo "[!] All files found:"
+          echo "[!] no payload.bin / boot.img / init_boot.img found"
           find . -type f
           exit 1
 
-      # ============================================================
-      # Unpack boot.img → extract kernel with magiskboot
-      # ============================================================
-      - name: Unpack boot.img and extract kernel
+      - name: Extract kernel
         run: |
-          mkdir -p boot_unpack
-          cd boot_unpack
-
-          echo "[*] Unpacking boot.img ($(du -h ../boot.img | cut -f1)) with magiskboot..."
-
-          # magiskboot unpacks and auto-decompresses kernel
+          mkdir -p boot_unpack && cd boot_unpack
           ../libmagiskboot.so unpack ../boot.img
-
-          echo "[*] Unpacked contents:"
-          ls -la
-
-          # magiskboot produces a decompressed 'kernel' file
           if [ -f kernel ]; then
-            echo "[+] Found decompressed kernel ($(du -h kernel | cut -f1))"
-            file kernel
             cp kernel ../kernel.Image
           else
-            # If kernel is not decompressed for some reason
             for k in kernel.gz kernel.lz4 kernel.lzma kernel.xz kernel.bz2 kernel.zst; do
-              if [ -f "$k" ]; then
-                echo "[*] Decompressing $k..."
-                ../libmagiskboot.so decompress "$k" ../kernel.Image
-                break
-              fi
+              [ -f "$k" ] && ../libmagiskboot.so decompress "$k" ../kernel.Image && break
             done
           fi
-
-          if [ ! -f ../kernel.Image ]; then
-            echo "[!] ERROR: Could not extract kernel"
-            ls -la
-            exit 1
-          fi
-
-          echo "[*] kernel.Image ready:"
+          test -f ../kernel.Image || { echo "[!] kernel extraction failed"; ls -la; exit 1; }
           ls -lh ../kernel.Image
-          file ../kernel.Image
 
-      # ============================================================
-      # Convert raw kernel Image → ELF with symbols
-      # ============================================================
-      - name: Convert kernel to ELF (vmlinux-to-elf)
+      - name: Convert kernel to ELF
         run: |
-          echo "[*] Running vmlinux-to-elf with base ${{ inputs.base_address }}..."
-          vmlinux-to-elf \
-            --base-address "${{ inputs.base_address }}" \
-            kernel.Image kernel.elf
-
-          echo "[*] kernel.elf generated:"
+          vmlinux-to-elf --base-address "${{ inputs.base_address }}" kernel.Image kernel.elf
           ls -lh kernel.elf
 
-          # Sanity check
-          python3 -c "
-          from elftools.elf.elffile import ELFFile
-          with open('kernel.elf', 'rb') as f:
-              elf = ELFFile(f)
-              symtab = elf.get_section_by_name('.symtab')
-              if symtab:
-                  n = symtab.num_symbols()
-                  print(f'[+] ELF OK: {n} symbols')
-                  if n < 1000:
-                      print('[!] WARNING: very few symbols - kernel may be stripped')
-              else:
-                  print('[!] WARNING: No .symtab in output ELF')
-          "
-
-      # ============================================================
-      # Generate ionstack.conf (symbol offsets)
-      # ============================================================
-      - name: Generate IonStack config
+      - name: Generate ionstack.conf
         run: |
           python3 gen_ionstack_config.py kernel.elf ionstack.conf
-          echo '==================== Generated Config ===================='
-          cat ionstack.conf
-          echo '=========================================================='
 
-      # ============================================================
-      # Generate target.h for this device + incremental
-      # ============================================================
-      - name: Generate target header
+      - name: Generate target.h
         run: |
           python3 gen_target_header.py \
             --conf ionstack.conf \
@@ -375,50 +198,39 @@ jobs:
             --device "$DEVICE" \
             --incremental "$INCREMENTAL" \
             --output "src/targets/$PROJECT/target.h"
-          echo '==================== Generated target.h ===================='
-          sed -n '1,20p' "src/targets/$PROJECT/target.h"
-          echo '============================================================'
 
-      # ============================================================
-      # Android NDK toolchain (r29, recommended by README) → build preload
-      # Only the toolchain itself (toolchains/llvm/prebuilt/linux-x86_64,
-      # sysroot included) is needed for the build; cache just that dir so
-      # repeat runs skip the ~800MB download + ~3GB extraction entirely.
-      # ============================================================
-      - name: Restore Android NDK toolchain cache
-        id: ndk-cache
+      # NDK r29 toolchain (only the toolchains/llvm/... dir is needed;
+      # sysroot is bundled inside). Cached across runs.
+      - name: Restore NDK toolchain cache
+        id: ndk
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
           key: android-ndk-r29-toolchain-linux-x64
 
-      - name: Install Android NDK toolchain (r29)
-        if: steps.ndk-cache.outputs.cache-hit != 'true'
+      - name: Install NDK toolchain
+        if: steps.ndk.outputs.cache-hit != 'true'
         env:
           ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
           NDK_ZIP="$RUNNER_TEMP/android-ndk-r29-linux.zip"
-          echo "[*] Downloading NDK r29 (~800MB, multi-threaded)..."
-          aria2c -x 16 -s 16 -k 1M \
-            --file-allocation=none \
-            --console-log-level=warn \
-            --summary-interval=0 \
-            --dir="$RUNNER_TEMP" --out=android-ndk-r29-linux.zip \
-            "https://dl.google.com/android/repository/android-ndk-r29-linux.zip"
-          ls -lh "$NDK_ZIP"
-          # Extract only the toolchain (its sysroot is bundled inside), not
-          # the full ~5GB NDK package.
-          echo "[*] Extracting NDK toolchain (takes a few minutes)..."
+          if command -v aria2c >/dev/null 2>&1; then
+            aria2c -x 16 -s 16 -k 1M --file-allocation=none \
+              --console-log-level=warn --summary-interval=0 \
+              --dir="$RUNNER_TEMP" --out=android-ndk-r29-linux.zip \
+              "https://dl.google.com/android/repository/android-ndk-r29-linux.zip"
+          else
+            wget -q -O "$NDK_ZIP" "https://dl.google.com/android/repository/android-ndk-r29-linux.zip"
+          fi
           unzip -q "$NDK_ZIP" 'android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64/*' -d "$RUNNER_TEMP"
           rm -f "$NDK_ZIP"
-          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
-          echo "[*] Verifying toolchain..."
-          "$TOOLCHAIN/bin/aarch64-linux-android35-clang" --version | head -1
-          "$TOOLCHAIN/bin/armv7a-linux-androideabi28-clang" --version | head -1
+          TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          "$TC/bin/aarch64-linux-android35-clang" --version | head -1
+          "$TC/bin/armv7a-linux-androideabi28-clang" --version | head -1
 
-      - name: Save Android NDK toolchain cache
-        if: steps.ndk-cache.outputs.cache-hit != 'true'
+      - name: Save NDK toolchain cache
+        if: steps.ndk.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
@@ -429,18 +241,13 @@ jobs:
           ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
-          # Force NDK_ROOT: GitHub runners pre-set ANDROID_NDK_HOME /
-          # ANDROID_NDK_ROOT to a *partial* preinstalled NDK (r27), which the
-          # Makefile would otherwise prefer (it checks ANDROID_NDK_HOME first)
-          # and which fails to build (missing bionic headers, e.g. errno.h).
+          # GitHub runners pre-set ANDROID_NDK_HOME to a *partial* preinstalled
+          # NDK (r27) which the Makefile prefers; force our cached r29.
           make PROJECT="$PROJECT" NDK_ROOT="$ANDROID_NDK_ROOT" -j"$(nproc)"
           ls -lh "build/$PROJECT/bin/preload"
           sha256sum "build/$PROJECT/bin/preload"
 
-      # ============================================================
-      # Upload artifacts (debug convenience)
-      # ============================================================
-      - name: Upload preload artifacts
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: preload-${{ env.PROJECT }}
@@ -449,9 +256,6 @@ jobs:
             ionstack.conf
             src/targets/${{ env.PROJECT }}/target.h
 
-      # ============================================================
-      # Publish GitHub Release: {incremental}-{device}
-      # ============================================================
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -460,10 +264,8 @@ jobs:
           PRELOAD="build/$PROJECT/bin/preload"
           SHA256=$(sha256sum "$PRELOAD" | cut -d' ' -f1)
 
-          if gh release view "$RELEASE_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "[*] Release '$RELEASE_NAME' already exists - deleting and recreating"
-            gh release delete "$RELEASE_NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          fi
+          gh release delete "$RELEASE_NAME" --repo "$GITHUB_REPOSITORY" \
+            --yes --cleanup-tag 2>/dev/null || true
 
           {
             echo "## IonStack preload - \`$DEVICE\` (incremental \`$INCREMENTAL\`)"
@@ -472,7 +274,7 @@ jobs:
             echo ""
             echo "### Files"
             echo "- \`preload-$RELEASE_NAME\` - statically linked exploit binary (push to \`/data/local/tmp/preload\`)"
-            echo "- \`ionstack.conf\` - kernel symbol overrides (optional; push to \`/data/local/tmp/ionstack.conf\` only if the preload fails)"
+            echo "- \`ionstack.conf\` - kernel symbol overrides (optional)"
             echo "- \`target.h\` - generated target header for this build"
             echo ""
             echo "### Usage"
@@ -493,4 +295,4 @@ jobs:
             "ionstack.conf#ionstack.conf" \
             "src/targets/$PROJECT/target.h#target.h"
 
-          echo "[+] Release published: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_NAME"
+          echo "[+] Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_NAME"
