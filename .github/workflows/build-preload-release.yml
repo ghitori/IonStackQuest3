@@ -49,22 +49,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ============================================================
-      # Free disk space (NDK + OTA firmware are large)
-      # ============================================================
-      - name: Free disk space
-        run: |
-          sudo rm -rf \
-            /usr/share/dotnet \
-            /usr/local/lib/android \
-            /opt/ghc \
-            /usr/local/share/boost \
-            /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL \
-            /opt/pipx/venvs \
-            /usr/local/lib/node_modules 2>/dev/null || true
-          df -h /
-
       - name: Validate inputs
         run: |
           case "$DEVICE" in
@@ -223,7 +207,6 @@ jobs:
       # Locate and extract boot.img
       # ============================================================
       - name: Extract boot.img
-        id: bootimg
         run: |
           BOOT_PART="boot"
 
@@ -353,7 +336,6 @@ jobs:
       # Generate ionstack.conf (symbol offsets)
       # ============================================================
       - name: Generate IonStack config
-        id: generate
         run: |
           python3 gen_ionstack_config.py kernel.elf ionstack.conf
           echo '==================== Generated Config ===================='
@@ -439,13 +421,6 @@ jobs:
             build/${{ env.PROJECT }}/bin/preload
             ionstack.conf
             src/targets/${{ env.PROJECT }}/target.h
-
-      - name: Upload kernel ELF (debug, 3-day retention)
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-elf-debug
-          path: kernel.elf
-          retention-days: 3
 
       # ============================================================
       # Publish GitHub Release: {incremental}-{device}
