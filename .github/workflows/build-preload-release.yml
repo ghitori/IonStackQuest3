@@ -376,41 +376,44 @@ jobs:
           echo '============================================================'
 
       # ============================================================
-      # Android NDK (r29, recommended by README) → build preload
-      # Cached across runs: ~800MB download + ~5GB extraction skipped
-      # on cache hits.
+      # Android NDK toolchain (r29, recommended by README) → build preload
+      # Only the toolchain itself (toolchains/llvm/prebuilt/linux-x86_64,
+      # sysroot included) is needed for the build; cache just that dir so
+      # repeat runs skip the ~800MB download + ~3GB extraction entirely.
       # ============================================================
-      - name: Restore Android NDK cache
+      - name: Restore Android NDK toolchain cache
         id: ndk-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/android-ndk-r29
-          key: android-ndk-r29-linux-x64
+          path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
+          key: android-ndk-r29-toolchain-linux-x64
 
-      - name: Install Android NDK (r29)
+      - name: Install Android NDK toolchain (r29)
         if: steps.ndk-cache.outputs.cache-hit != 'true'
         env:
           ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
           NDK_ZIP="$RUNNER_TEMP/android-ndk-r29-linux.zip"
-          echo "[*] Downloading NDK r29..."
+          echo "[*] Downloading NDK r29 (~800MB)..."
           wget -q https://dl.google.com/android/repository/android-ndk-r29-linux.zip -O "$NDK_ZIP"
           ls -lh "$NDK_ZIP"
-          echo "[*] Extracting NDK (takes a few minutes)..."
-          unzip -q "$NDK_ZIP" -d "$RUNNER_TEMP"
+          # Extract only the toolchain (its sysroot is bundled inside), not
+          # the full ~5GB NDK package.
+          echo "[*] Extracting NDK toolchain (takes a few minutes)..."
+          unzip -q "$NDK_ZIP" 'android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64/*' -d "$RUNNER_TEMP"
           rm -f "$NDK_ZIP"
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
           echo "[*] Verifying toolchain..."
           "$TOOLCHAIN/bin/aarch64-linux-android35-clang" --version | head -1
           "$TOOLCHAIN/bin/armv7a-linux-androideabi28-clang" --version | head -1
 
-      - name: Save Android NDK cache
+      - name: Save Android NDK toolchain cache
         if: steps.ndk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/android-ndk-r29
-          key: android-ndk-r29-linux-x64
+          path: ${{ runner.temp }}/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64
+          key: android-ndk-r29-toolchain-linux-x64
 
       - name: Build preload
         env:
