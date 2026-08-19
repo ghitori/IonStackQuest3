@@ -41,7 +41,6 @@ jobs:
       # Release / project naming rule: Incremental-设备代号, e.g. 52168470043600520-eureka
       PROJECT: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
       RELEASE_NAME: ${{ format('{0}-{1}', inputs.incremental, inputs.device) }}
-      ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
 
     steps:
       # ============================================================
@@ -380,6 +379,8 @@ jobs:
       # Android NDK (r29, recommended by README) → build preload
       # ============================================================
       - name: Install Android NDK (r29)
+        env:
+          ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
           NDK_ZIP="$RUNNER_TEMP/android-ndk-r29-linux.zip"
@@ -395,6 +396,8 @@ jobs:
           "$TOOLCHAIN/bin/armv7a-linux-androideabi28-clang" --version | head -1
 
       - name: Build preload
+        env:
+          ANDROID_NDK_ROOT: ${{ runner.temp }}/android-ndk-r29
         run: |
           set -euo pipefail
           make PROJECT="$PROJECT" -j"$(nproc)"
