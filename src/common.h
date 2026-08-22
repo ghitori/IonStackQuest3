@@ -181,7 +181,13 @@ struct io_uring_params {
 #define PIPE_OBJECT_SIZE 0x1000
 #define PIPE_SCAN_CHUNK 0x400
 #define PIPE_OBJS_PER_SLAB 16
-#define PIPE_SLAB_SIZE (PIPE_OBJECT_SIZE * PIPE_OBJS_PER_SLAB)
+/*
+ * A kmalloc-1k slab on this kernel is order-2 (16 objs x 1KB = 16KB).
+ * PIPE_SLAB_SIZE must be the slab size, NOT PIPE_OBJECT_SIZE(4KB)*16=64KB:
+ * reading/forging 64KB from a 16KB reclaim page crossed into neighbouring
+ * pages and faulted (device reboot) or scribbled foreign kernel memory.
+ */
+#define PIPE_SLAB_SIZE (KMALLOC_PIPE_OBJ_SIZE * PIPE_OBJS_PER_SLAB)
 #define PIPE_MIN_PARTIAL 5
 #define PIPE_CPU_PARTIAL 2
 /*
@@ -420,6 +426,12 @@ void read_first_line(const char *path, char *buf, size_t len);
 void log_startup_context(void);
 void log_slide_child_context(void);
 void disable_rseq_for_thread(void);
+/* Env-based tuning knobs (ported from upstream CyberMeowfia). */
+int env_flag(const char *name, int def);
+int env_int_range(const char *name, int def, int min, int max);
+/* KASLR-independent restore of ASHMEM_MISC_FOPS (main-thread only). */
+int restore_ashmem_fops_via_exp32(void);
+int request_fops_restore(void);
 long futex_op(
     uint32_t *uaddr, int op, uint32_t val,
     const struct timespec *timeout, uint32_t *uaddr2, uint32_t val3);

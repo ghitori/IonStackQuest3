@@ -171,8 +171,17 @@ int try_cfi_stage(void) {
   if (fd < 0) {
     cfi_last_step = 11;
     cfi_last_errno = errno;
-    pr_error("Failed to open ashmem device\n");
-    return 0;
+    pr_warning("Failed to open ashmem device (errno=%d); a leftover "
+               "fake_fops from a failed round breaks misc_open - "
+               "restoring and retrying\n", errno);
+    request_fops_restore();
+    usleep(100 * 1000);
+    fd = open_ashmem_device();
+    if (fd < 0) {
+      cfi_last_errno = errno;
+      pr_warning("open ashmem retry failed (errno=%d)\n", errno);
+      return 0;
+    }
   }
 
   uintptr_t misc_fops = data_addr(ASHMEM_MISC_FOPS);
@@ -317,6 +326,23 @@ int try_cfi_stage(void) {
   return 0;
 
 fail:
+  /*
+   * Always attempt to restore ASHMEM_MISC_FOPS, even when the round
+   * failed before dirty was set: a leftover fake_fops (installed by the
+   * 32-bit stage but the round still failed) breaks the next
+   * open(/dev/ashmem) with ENXIO (misc_open calls fops->open). Prefer
+   * the configfs path; if it fails (broken fake table when KASLR is
+   * off), fall back to the 32-bit primitive which is KASLR-independent.
+   */
+  {
+    uint64_t original_fops_fail = p0_data_alias(ASHMEM_FOPS);
+    ssize_t rr = configfs_write_once(
+        fd, misc_fops, &original_fops_fail, sizeof(original_fops_fail));
+    if (rr != (ssize_t)sizeof(original_fops_fail)) {
+      pr_warning("cfi fail: configfs restore failed (%zd), exp32 restore\n", rr);
+      request_fops_restore();
+    }
+  }
   if (dirty) {
     uint64_t original_fops_fail = p0_data_alias(ASHMEM_FOPS);
     if (kaslr_done) {
