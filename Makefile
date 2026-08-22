@@ -1,5 +1,5 @@
 API ?= 35
-PROJECT ?= eureka-52168470043600520
+PROJECT ?= 52168470043600520-eureka
 OUTDIR ?= build/$(PROJECT)/bin
 EMBEDDIR ?= build/embed
 

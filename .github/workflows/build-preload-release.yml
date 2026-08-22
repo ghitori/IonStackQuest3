@@ -194,7 +194,7 @@ jobs:
         run: |
           python3 gen_target_header.py \
             --conf ionstack.conf \
-            --template src/targets/eureka-52168470043600520/target.h \
+            --template src/targets/52168470043600520-eureka/target.h \
             --device "$DEVICE" \
             --incremental "$INCREMENTAL" \
             --output "src/targets/$PROJECT/target.h"

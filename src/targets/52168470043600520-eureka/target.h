@@ -1,5 +1,5 @@
 /*
- * eureka-52168470043600520 target offsets
+ * 52168470043600520-eureka target offsets
  * Auto-generated from IDA Pro kernel.elf analysis
  * KIMAGE_TEXT_BASE: 0xffffffc008000000
  *

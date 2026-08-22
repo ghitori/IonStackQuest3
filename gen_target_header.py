@@ -17,7 +17,7 @@ preload is self-contained (no ionstack.conf needed at runtime).
 Usage:
     python3 gen_target_header.py \
         --conf ionstack.conf \
-        --template src/targets/eureka-52168470043600520/target.h \
+        --template src/targets/52168470043600520-eureka/target.h \
         --device eureka \
         --incremental 52168470043600520 \
         --output src/targets/52168470043600520-eureka/target.h
