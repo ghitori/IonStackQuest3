@@ -1,3 +1,5 @@
+> **由 AI 改造**：本仓库在原始 IonStack Quest3 exploit 基础上，由 AI 辅助完成可靠性修复与工程化改造（详见 [`FIXES.md`](FIXES.md)）。
+
 # IonStack exploit for Meta Quest 3
 
 Root exploit for Meta Quest 3, adapted from IonStack (CVE-2026-43499) in [CyberMeowfia](https://github.com/NebuSec/CyberMeowfia).
