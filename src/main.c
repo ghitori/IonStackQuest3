@@ -252,13 +252,24 @@ void run_main_route_threads(void) {
 }
 
 int run_exploit(int argc, char **argv) {
-  /* Optional `-c <cmd>`: after the exploit, hand off to `su -c <cmd>`
-   * instead of the interactive su shell, so the command runs as root and
-   * its output is printed to stdout (same semantics as `su -c`). */
-  const char *su_cmd = NULL;
-  if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
-    su_cmd = argv[2];
-    pr_info("su -c mode cmd='%s'\n", su_cmd);
+  /* Optional repeated `-c <cmd>`: after the exploit, run each command as
+   * root via `su -c` (same semantics as `su -c`), in order, printing the
+   * output to stdout. Without any -c, hand off to the interactive su
+   * shell. */
+  #define SU_CMDS_MAX 16
+  static const char *su_cmds[SU_CMDS_MAX];
+  int su_ncmds = 0;
+  for (int i = 1; i + 1 < argc && su_ncmds < SU_CMDS_MAX; i++) {
+    if (strcmp(argv[i], "-c") == 0) {
+      su_cmds[su_ncmds++] = argv[i + 1];
+      i++;
+    }
+  }
+  if (su_ncmds > 0) {
+    pr_info("su -c mode: %d command(s)\n", su_ncmds);
+    for (int k = 0; k < su_ncmds; k++) {
+      pr_debug("su_cmds[%d]='%s'\n", k, su_cmds[k]);
+    }
   }
 
   ksym_config_init();
@@ -302,11 +313,28 @@ int run_exploit(int argc, char **argv) {
     return 0;
   }
 
-  if (su_cmd) {
-    pr_success("executing as root: %s\n", su_cmd);
-    execl("/data/local/tmp/su", "su", "-c", su_cmd, (char *)NULL);
-  } else {
-    execl("/data/local/tmp/su", "su", (char *)NULL);
+  if (su_ncmds > 0) {
+    /* Run each -c command in order. exec replaces the process, so each
+     * command gets its own fork; the parent waits for it to finish
+     * before starting the next one. */
+    for (int k = 0; k < su_ncmds; k++) {
+      pr_success("executing as root [%d/%d]: %s\n", k + 1, su_ncmds,
+                 su_cmds[k]);
+      pid_t c = fork();
+      if (c == 0) {
+        execl("/data/local/tmp/su", "su", "-c", su_cmds[k], (char *)NULL);
+        pr_warning("execl su failed errno=%d\n", errno);
+        _exit(127);
+      }
+      if (c > 0) {
+        int status = 0;
+        while (waitpid(c, &status, 0) < 0 && errno == EINTR) {
+        }
+      }
+    }
+    return 0;
   }
+
+  execl("/data/local/tmp/su", "su", (char *)NULL);
   return 0;
 }
