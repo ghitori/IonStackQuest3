@@ -325,7 +325,7 @@ int run_exploit(int argc, char **argv) {
                  su_cmds[k]);
       pid_t c = fork();
       if (c == 0) {
-        execl("/data/local/tmp/su", "su", "-c", su_cmds[k], (char *)NULL);
+        execl(Q3SU_WORK_DIR "/su", "su", "-c", su_cmds[k], (char *)NULL);
         pr_warning("execl su failed errno=%d\n", errno);
         _exit(127);
       }
@@ -338,6 +338,6 @@ int run_exploit(int argc, char **argv) {
     return 0;
   }
 
-  execl("/data/local/tmp/su", "su", (char *)NULL);
+  execl(Q3SU_WORK_DIR "/su", "su", (char *)NULL);
   return 0;
 }

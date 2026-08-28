@@ -41,7 +41,7 @@ struct ksym_config g_ksym = {
 };
 
 #define KSYM_CONFIG_ENV "IONSTACK_CONFIG"
-#define KSYM_CONFIG_DEFAULT_PATH "/data/local/tmp/ionstack.conf"
+#define KSYM_CONFIG_DEFAULT_PATH "/data/local/tmp/quest3su/ionstack.conf"
 
 static const struct {
   const char *name;

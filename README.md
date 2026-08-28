@@ -77,22 +77,23 @@ make
 Push files to the device and execute:
 
 ```sh
-# Push preload
-adb push preload /data/local/tmp/
+# Create the working directory and push preload
+adb shell mkdir -p /data/local/tmp/quest3su
+adb push preload /data/local/tmp/quest3su/
 
 # Push ionstack.conf only if the preload was built for a different build
 # (a release from the Action is self-contained for its {incremental}-{device};
 # skip this step otherwise)
-adb push ionstack.conf /data/local/tmp/
+adb push ionstack.conf /data/local/tmp/quest3su/
 
 # Make executable and run
-adb shell chmod +x /data/local/tmp/preload
-adb shell /data/local/tmp/preload
+adb shell chmod +x /data/local/tmp/quest3su/preload
+adb shell /data/local/tmp/quest3su/preload
 
 # Run one or more commands as root, in order (same semantics as `su -c`):
-adb shell /data/local/tmp/preload -c "id"
-adb shell "/data/local/tmp/preload -c 'id' -c 'pm list packages -3'"
-adb shell "/data/local/tmp/preload -c 'getprop ro.build.version.incremental' -c 'id' -c 'whoami'"
+adb shell /data/local/tmp/quest3su/preload -c "id"
+adb shell "/data/local/tmp/quest3su/preload -c 'id' -c 'pm list packages -3'"
+adb shell "/data/local/tmp/quest3su/preload -c 'getprop ro.build.version.incremental' -c 'id' -c 'whoami'"
 
 # Optional. If you want to run commands like pm directly in root shell without root manager.
 runcon u:r:shell:s0 /system/bin/sh

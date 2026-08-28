@@ -1,6 +1,6 @@
 # IonStack kernel symbol overrides
 #
-# Push to /data/local/tmp/ionstack.conf (or point $IONSTACK_CONFIG at
+# Push to /data/local/tmp/quest3su/ionstack.conf (or point $IONSTACK_CONFIG at
 # it) to run the exploit against a different kernel build without
 # recompiling. Values are hex or decimal; keys not listed keep their
 # built-in defaults (shown below for eureka-52168470043600520).

@@ -10,7 +10,7 @@
  * ksym_config_init() looks for an override file:
  *
  *   1. $IONSTACK_CONFIG (if set)
- *   2. /data/local/tmp/ionstack.conf
+ *   2. /data/local/tmp/quest3su/ionstack.conf
  *
  * The file is a simple "key = value" list (hex or decimal), e.g.:
  *
@@ -65,8 +65,8 @@ extern struct ksym_config g_ksym;
 /* Load overrides from an explicit path; returns number of keys applied
  * or -1 if the file could not be read. */
 int ksym_config_load(const char *path);
-/* Resolve the default config location (env, then /data/local/tmp) and
- * load it if present. Safe to call once at exploit start. */
+/* Resolve the default config location (env, then /data/local/tmp/quest3su)
+ * and load it if present. Safe to call once at exploit start. */
 void ksym_config_init(void);
 
 #define KIMAGE_TEXT_BASE (g_ksym.kimage_text_base)

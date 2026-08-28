@@ -18,7 +18,9 @@
 #include <termios.h>
 #include <unistd.h>
 
-#define SOCK_PATH "/data/local/tmp/temp_su.sock"
+/* On-device working directory (must match Q3SU_WORK_DIR in common.h). */
+#define SU_WORK_DIR "/data/local/tmp/quest3su"
+#define SOCK_PATH SU_WORK_DIR "/temp_su.sock"
 
 static void set_root_env(void) {
   setenv("PATH",
@@ -26,7 +28,7 @@ static void set_root_env(void) {
          "/apex/com.android.virt/bin:/system_ext/bin:/system/bin:/system/xbin:"
          "/odm/bin:/vendor/bin:/vendor/xbin",
          1);
-  setenv("HOME", "/data/local/tmp", 1);
+  setenv("HOME", SU_WORK_DIR, 1);
   setenv("USER", "root", 1);
   setenv("LOGNAME", "root", 1);
 }

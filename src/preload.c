@@ -3,9 +3,9 @@
 
 #define SU_DST_DIR "/apex/com.android.virt/app"
 #define SU_DST SU_DST_DIR "/su"
-#define SU_LOCAL "/data/local/tmp/su"
-#define SU_SOCK "/data/local/tmp/temp_su.sock"
-#define SU_LOG "/data/local/tmp/su_daemon.log"
+#define SU_LOCAL Q3SU_WORK_DIR "/su"
+#define SU_SOCK Q3SU_WORK_DIR "/temp_su.sock"
+#define SU_LOG Q3SU_WORK_DIR "/su_daemon.log"
 #define WALLPAPER_PRIMARY "/sdcard/wallpaper.webp"
 #define WALLPAPER_FALLBACK "wallpaper.webp"
 #define WALLPAPER_DATA "/data/system/users/0/wallpaper"
@@ -78,6 +78,15 @@ static void try_chcon(const char *path) {
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
     }
   }
+}
+
+/* Make sure Q3SU_WORK_DIR exists before anything is written into it
+ * (runs as shell pre-root and as root post-exploit). */
+static int ensure_work_dir(void) {
+  if (mkdir(Q3SU_WORK_DIR, 0755) == 0) {
+    return 1;
+  }
+  return errno == EEXIST;
 }
 
 static int write_embedded_su_file(const char *dir, const char *dst) {
@@ -193,7 +202,12 @@ static int install_adb_visible_su(void) {
 }
 
 static int install_local_su_client(void) {
-  int ok = write_embedded_su_file("/data/local/tmp", SU_LOCAL);
+  if (!ensure_work_dir()) {
+    pr_warning("local su client install: cannot create %s errno=%d\n",
+               Q3SU_WORK_DIR, errno);
+    return 0;
+  }
+  int ok = write_embedded_su_file(Q3SU_WORK_DIR, SU_LOCAL);
   pr_info("local su client install ok=%d path=%s\n", ok, SU_LOCAL);
   return ok;
 }
@@ -201,12 +215,17 @@ static int install_local_su_client(void) {
 /*
  * install_embedded_exp32 — drop the embedded armeabi-v7a exploit stage
  * next to the su client so exp_stack_once() can execve() it. Runs
- * pre-root in /data/local/tmp, so no chcon/chown games are needed.
+ * pre-root in /data/local/tmp/quest3su, so no chcon/chown games are needed.
  */
 int install_embedded_exp32(void) {
   static int installed;
   if (installed) {
     return 1;
+  }
+  if (!ensure_work_dir()) {
+    pr_warning("embedded exp32: cannot create %s errno=%d\n",
+               Q3SU_WORK_DIR, errno);
+    return 0;
   }
 
   size_t size = (size_t)(embedded_exp32_end - embedded_exp32_start);
@@ -244,6 +263,11 @@ static void install_extra_su_clients(void) {
 }
 
 static pid_t start_su_daemon(void) {
+  if (!ensure_work_dir()) {
+    pr_warning("su daemon start: cannot create %s errno=%d\n",
+               Q3SU_WORK_DIR, errno);
+    return -1;
+  }
   unlink(SU_SOCK);
   unlink(SU_LOG);
 

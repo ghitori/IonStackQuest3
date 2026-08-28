@@ -396,7 +396,7 @@ def generate_config(results: dict, output_path: str = None):
     lines.append("# IonStack kernel symbol overrides")
     lines.append("#")
     lines.append(f"# Auto-generated from: {Path(sys.argv[1]).name if len(sys.argv) > 1 else 'kernel.elf'}")
-    lines.append("# Push to /data/local/tmp/ionstack.conf (or set $IONSTACK_CONFIG)")
+    lines.append("# Push to /data/local/tmp/quest3su/ionstack.conf (or set $IONSTACK_CONFIG)")
     lines.append("#")
     lines.append("# kimage_text_base is the absolute link-time base; every other key is")
     lines.append("# an offset relative to it, so overriding only kimage_text_base shifts")

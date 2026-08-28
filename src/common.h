@@ -56,9 +56,13 @@
 
 #define IORING_PAGE_DELTA 0
 
+/* On-device working directory for all exploit artifacts (preload, su
+ * client, su daemon socket/log, ionstack.conf, exp32 stage). */
+#define Q3SU_WORK_DIR "/data/local/tmp/quest3su"
+
 /* Where the embedded armeabi-v7a stage is dropped before execve()
  * (preload.c::install_embedded_exp32, api.c::exp_stack_once). */
-#define EXP32_LOCAL "/data/local/tmp/cve_test32"
+#define EXP32_LOCAL Q3SU_WORK_DIR "/cve_test32"
 
 #define MM_ORDER 2
 #if MM_ORDER == 2
